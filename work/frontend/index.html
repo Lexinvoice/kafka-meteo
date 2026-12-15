@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Météo - tableau de bord</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; margin: 0; background: #f3f5f8; color: #222; }
+  header { background: #1f3b57; color: white; padding: 14px 24px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+  header h1 { font-size: 20px; margin: 0; }
+  header select { padding: 5px 8px; font-size: 14px; }
+  header .maj { margin-left: auto; font-size: 13px; opacity: .8; }
+  nav { background: white; border-bottom: 1px solid #ddd; padding: 0 24px; }
+  nav button { background: none; border: none; padding: 12px 14px; font-size: 14px; cursor: pointer; border-bottom: 3px solid transparent; }
+  nav button.actif { border-bottom-color: #1f3b57; font-weight: bold; }
+  main { padding: 20px 24px; }
+  section { display: none; }
+  section.actif { display: block; }
+  .grille { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+  .carte { background: white; border-radius: 6px; padding: 14px 16px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .carte h3 { margin: 0 0 10px; font-size: 15px; }
+  .chiffres { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  .chiffre { background: white; border-radius: 6px; padding: 10px 16px; box-shadow: 0 1px 3px rgba(0,0,0,.08); min-width: 140px; }
+  .chiffre span { display: block; font-size: 12px; color: #666; }
+  .chiffre b { font-size: 22px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eee; }
+  th { background: #f6f7f9; }
+  .level_0 { color: #2e7d32; } .level_1 { color: #e08a00; font-weight: bold; } .level_2 { color: #c62828; font-weight: bold; }
+  .vide { color: #888; font-style: italic; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Météo en temps réel</h1>
+  <label>Ville : <select id="ville"></select></label>
+  <span class="maj" id="maj"></span>
+</header>
+<nav>
+  <button data-onglet="reel" class="actif">Temps réel</button>
+  <button data-onglet="historique">Historique</button>
+  <button data-onglet="profil">Profil saisonnier</button>
+  <button data-onglet="anomalies">Anomalies</button>
+  <button data-onglet="global">Vue globale</button>
+</nav>
+<main>
+  <section id="reel" class="actif">
+    <div class="chiffres" id="dernier"></div>
+    <div class="grille">
+      <div class="carte"><h3>Température (°C)</h3><canvas id="g_temp"></canvas></div>
+      <div class="carte"><h3>Vitesse du vent (m/s)</h3><canvas id="g_vent"></canvas></div>
+      <div class="carte"><h3>Alertes par niveau</h3><canvas id="g_niveaux"></canvas></div>
+      <div class="carte"><h3>Dernières mesures</h3><div id="t_mesures"></div></div>
+    </div>
+  </section>
+
+  <section id="historique">
+    <div class="chiffres" id="records"></div>
+    <div class="grille">
+      <div class="carte" style="grid-column: 1 / -1"><h3>Températures min / max sur 10 ans</h3><canvas id="g_hist" height="90"></canvas></div>
+      <div class="carte" style="grid-column: 1 / -1"><h3>Précipitations par mois (mm)</h3><canvas id="g_pluie" height="70"></canvas></div>
+    </div>
+  </section>
+
+  <section id="profil">
+    <div class="grille">
+      <div class="carte"><h3>Température par mois (moyenne, Q25-Q75) et mesures actuelles</h3><canvas id="g_prof_temp"></canvas></div>
+      <div class="carte"><h3>Vent moyen par mois (m/s)</h3><canvas id="g_prof_vent"></canvas></div>
+      <div class="carte"><h3>Probabilité d'alerte par mois</h3><canvas id="g_prof_alerte"></canvas></div>
+      <div class="carte"><h3>Profil détaillé</h3><div id="t_profil"></div></div>
+    </div>
+  </section>
+
+  <section id="anomalies">
+    <div class="chiffres" id="nb_anomalies"></div>
+    <div class="grille">
+      <div class="carte"><h3>Anomalies par type</h3><canvas id="g_anom"></canvas></div>
+      <div class="carte"><h3>Liste des anomalies</h3><div id="t_anom" style="max-height:420px; overflow:auto"></div></div>
+    </div>
+  </section>
+
+  <section id="global">
+    <div class="grille">
+      <div class="carte"><h3>Alertes vent et chaleur par niveau (toutes les villes)</h3><canvas id="g_global"></canvas></div>
+      <div class="carte"><h3>Code météo le plus fréquent par pays</h3><div id="t_codes"></div></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const MOIS = ["jan", "fév", "mar", "avr", "mai", "juin", "juil", "août", "sep", "oct", "nov", "déc"];
+const CODES = {0: "Ciel clair", 1: "Plutôt clair", 2: "Partiellement nuageux", 3: "Couvert", 45: "Brouillard",
+  48: "Brouillard givrant", 51: "Bruine légère", 53: "Bruine", 55: "Bruine forte", 61: "Pluie faible",
+  63: "Pluie", 65: "Pluie forte", 71: "Neige faible", 73: "Neige", 75: "Neige forte", 80: "Averses",
+  81: "Averses", 82: "Averses violentes", 95: "Orage", 96: "Orage avec grêle", 99: "Orage avec grêle"};
+const BLEU = "#2b6cb0", ORANGE = "#e08a00", ROUGE = "#c62828", VERT = "#2e7d32", GRIS = "#9aa5b1";
+const graphes = {};
+
+function graphe(id, config) {
+  if (graphes[id]) graphes[id].destroy();
+  graphes[id] = new Chart(document.getElementById(id), config);
+}
+
+async function api(route, ville) {
+  const params = ville ? `?pays=${encodeURIComponent(ville.pays)}&ville=${encodeURIComponent(ville.ville)}` : "";
+  const rep = await fetch(`/api/${route}${params}`);
+  return rep.ok ? rep.json() : null;
+}
+
+function tableau(colonnes, lignes) {
+  if (!lignes || !lignes.length) return '<p class="vide">Pas de données</p>';
+  let h = "<table><tr>" + colonnes.map(c => `<th>${c[0]}</th>`).join("") + "</tr>";
+  for (const l of lignes) h += "<tr>" + colonnes.map(c => `<td>${c[1](l)}</td>`).join("") + "</tr>";
+  return h + "</table>";
+}
+
+const heure = t => new Date(t).toLocaleTimeString("fr-FR", {hour: "2-digit", minute: "2-digit"});
+const niveau = n => `<span class="${n}">${n}</span>`;
+
+function villeChoisie() {
+  const [pays, ville] = document.getElementById("ville").value.split("|");
+  return {pays, ville};
+}
+
+async function chargerVilles() {
+  const liste = await api("villes") || [];
+  const select = document.getElementById("ville");
+  const avant = select.value;
+  select.innerHTML = liste.map(v => `<option value="${v.pays}|${v.ville}">${v.ville.replace(/_/g, " ")} (${v.pays.replace(/_/g, " ")})</option>`).join("");
+  if (avant && [...select.options].some(o => o.value === avant)) select.value = avant;
+}
+
+async function tempsReel(v) {
+  const mesures = await api("temps-reel", v) || [];
+  const labels = mesures.map(m => heure(m.event_time));
+  graphe("g_temp", {type: "line", data: {labels, datasets: [{label: "température", data: mesures.map(m => m.temperature), borderColor: BLEU, pointRadius: 1}]},
+    options: {plugins: {legend: {display: false}}}});
+  graphe("g_vent", {type: "line", data: {labels, datasets: [{label: "vent", data: mesures.map(m => m.windspeed), borderColor: BLEU, pointRadius: 1}]},
+    options: {plugins: {legend: {display: false}}}});
+
+  const compte = (champ, n) => mesures.filter(m => m[champ] === n).length;
+  graphe("g_niveaux", {type: "bar", data: {labels: ["vent", "chaleur"], datasets: [
+    {label: "level_0", data: [compte("wind_alert_level", "level_0"), compte("heat_alert_level", "level_0")], backgroundColor: VERT},
+    {label: "level_1", data: [compte("wind_alert_level", "level_1"), compte("heat_alert_level", "level_1")], backgroundColor: ORANGE},
+    {label: "level_2", data: [compte("wind_alert_level", "level_2"), compte("heat_alert_level", "level_2")], backgroundColor: ROUGE}]}});
+
+  const d = mesures[mesures.length - 1];
+  document.getElementById("dernier").innerHTML = d ? `
+    <div class="chiffre"><span>Température</span><b>${d.temperature} °C</b></div>
+    <div class="chiffre"><span>Vent</span><b>${d.windspeed} m/s</b></div>
+    <div class="chiffre"><span>Temps</span><b>${CODES[d.weathercode] || d.weathercode}</b></div>
+    <div class="chiffre"><span>Alerte vent</span><b>${niveau(d.wind_alert_level)}</b></div>
+    <div class="chiffre"><span>Alerte chaleur</span><b>${niveau(d.heat_alert_level)}</b></div>
+    <div class="chiffre"><span>Mesures</span><b>${mesures.length}</b></div>` : '<p class="vide">Aucune mesure pour cette ville</p>';
+
+  document.getElementById("t_mesures").innerHTML = tableau(
+    [["heure", m => heure(m.event_time)], ["temp", m => m.temperature], ["vent", m => m.windspeed],
+     ["alerte vent", m => niveau(m.wind_alert_level)], ["alerte chaleur", m => niveau(m.heat_alert_level)]],
+    mesures.slice(-10).reverse());
+  return mesures;
+}
+
+async function historique(v) {
+  const [jours, r] = await Promise.all([api("historique", v), api("records", v)]);
+  document.getElementById("records").innerHTML = r ? `
+    <div class="chiffre"><span>Jour le plus chaud</span><b>${r.temp_max} °C</b><span>${r.jour_plus_chaud}</span></div>
+    <div class="chiffre"><span>Jour le plus froid</span><b>${r.temp_min} °C</b><span>${r.jour_plus_froid}</span></div>
+    <div class="chiffre"><span>Rafale la plus forte</span><b>${r.rafale_max_ms} m/s</b><span>${r.jour_rafale_max}</span></div>
+    <div class="chiffre"><span>7 jours les plus pluvieux</span><b>${r.pluie_7j_mm} mm</b><span>${r.pluie_7j_debut} → ${r.pluie_7j_fin}</span></div>
+    <div class="chiffre"><span>Mois le plus pluvieux</span><b>${r.pluie_mois_mm} mm</b><span>${r.mois_plus_pluvieux}</span></div>` : '<p class="vide">Pas de records (lancer ex10)</p>';
+
+  if (!jours || !jours.length) return;
+  graphe("g_hist", {type: "line", data: {labels: jours.map(j => j.date), datasets: [
+    {label: "max", data: jours.map(j => j.tmax), borderColor: ROUGE, borderWidth: 1, pointRadius: 0},
+    {label: "min", data: jours.map(j => j.tmin), borderColor: BLEU, borderWidth: 1, pointRadius: 0}]},
+    options: {scales: {x: {ticks: {maxTicksLimit: 12}}}}});
+
+  const pluie = {};
+  for (const j of jours) pluie[j.date.slice(0, 7)] = (pluie[j.date.slice(0, 7)] || 0) + (j.pluie || 0);
+  graphe("g_pluie", {type: "bar", data: {labels: Object.keys(pluie), datasets: [{label: "pluie", data: Object.values(pluie).map(p => p.toFixed(1)), backgroundColor: BLEU}]},
+    options: {plugins: {legend: {display: false}}, scales: {x: {ticks: {maxTicksLimit: 12}}}}});
+}
+
+async function profil(v, mesures) {
+  const p = await api("profil", v) || [];
+  if (!p.length) { document.getElementById("t_profil").innerHTML = '<p class="vide">Pas de profil (lancer ex11 et ex12)</p>'; return; }
+
+  // moyenne des mesures temps reel par mois, pour comparer avec l'historique
+  const actuel = Array(12).fill(null);
+  for (let m = 1; m <= 12; m++) {
+    const t = mesures.filter(x => new Date(x.event_time).getUTCMonth() + 1 === m).map(x => x.temperature);
+    if (t.length) actuel[m - 1] = t.reduce((a, b) => a + b, 0) / t.length;
+  }
+  graphe("g_prof_temp", {type: "line", data: {labels: MOIS, datasets: [
+    {label: "Q75", data: p.map(x => x.temp_q75), borderColor: "transparent", backgroundColor: "rgba(43,108,176,.15)", fill: "+1", pointRadius: 0},
+    {label: "Q25", data: p.map(x => x.temp_q25), borderColor: "transparent", pointRadius: 0},
+    {label: "moyenne 10 ans", data: p.map(x => x.temp_mean), borderColor: BLEU},
+    {label: "temps réel", data: actuel, borderColor: ROUGE, backgroundColor: ROUGE, showLine: false, pointRadius: 6}]}});
+  graphe("g_prof_vent", {type: "bar", data: {labels: MOIS, datasets: [{label: "vent moyen", data: p.map(x => x.wind_mean), backgroundColor: BLEU}]},
+    options: {plugins: {legend: {display: false}}}});
+  graphe("g_prof_alerte", {type: "bar", data: {labels: MOIS, datasets: [
+    {label: "alerte vent", data: p.map(x => x.wind_alert_prob), backgroundColor: BLEU},
+    {label: "alerte chaleur", data: p.map(x => x.heat_alert_prob), backgroundColor: ORANGE}]},
+    options: {scales: {y: {min: 0, max: 1}}}});
+  document.getElementById("t_profil").innerHTML = tableau(
+    [["mois", x => MOIS[x.month - 1]], ["moy", x => x.temp_mean], ["std", x => x.temp_std], ["min", x => x.temp_min],
+     ["max", x => x.temp_max], ["médiane", x => x.temp_median.toFixed(1)], ["vent", x => x.wind_mean], ["std vent", x => x.wind_std]], p);
+}
+
+async function anomalies(v) {
+  const a = await api("anomalies", v) || [];
+  const types = {};
+  for (const x of a) types[x.anomaly_type] = (types[x.anomaly_type] || 0) + 1;
+  document.getElementById("nb_anomalies").innerHTML = `<div class="chiffre"><span>Anomalies</span><b>${a.length}</b></div>` +
+    Object.entries(types).map(([t, n]) => `<div class="chiffre"><span>${t}</span><b>${n}</b></div>`).join("");
+  graphe("g_anom", {type: "bar", data: {labels: Object.keys(types), datasets: [{label: "anomalies", data: Object.values(types), backgroundColor: ROUGE}]},
+    options: {plugins: {legend: {display: false}}}});
+  document.getElementById("t_anom").innerHTML = tableau(
+    [["date", x => x.event_time.replace("T", " ").slice(0, 16)], ["variable", x => x.variable], ["observé", x => x.observed_value],
+     ["attendu", x => x.expected_value], ["type", x => x.anomaly_type]], a);
+}
+
+async function vueGlobale() {
+  const g = await api("global");
+  if (!g) return;
+  const n = (type, l) => g.niveaux[type][l] || 0;
+  graphe("g_global", {type: "bar", data: {labels: ["vent", "chaleur"], datasets: [
+    {label: "level_0", data: [n("vent", "level_0"), n("chaleur", "level_0")], backgroundColor: VERT},
+    {label: "level_1", data: [n("vent", "level_1"), n("chaleur", "level_1")], backgroundColor: ORANGE},
+    {label: "level_2", data: [n("vent", "level_2"), n("chaleur", "level_2")], backgroundColor: ROUGE}]}});
+  document.getElementById("t_codes").innerHTML = tableau(
+    [["pays", x => x.pays], ["code", x => x.code], ["temps", x => CODES[x.code] || "-"], ["mesures", x => x.nb]], g.codes);
+}
+
+async function rafraichir() {
+  if (!document.getElementById("ville").value) await chargerVilles();
+  const v = villeChoisie();
+  if (v.ville) {
+    const mesures = await tempsReel(v);
+    await Promise.all([historique(v), profil(v, mesures), anomalies(v)]);
+  }
+  await vueGlobale();
+  document.getElementById("maj").textContent = "mis à jour à " + new Date().toLocaleTimeString("fr-FR");
+}
+
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("nav button, section").forEach(e => e.classList.remove("actif"));
+  b.classList.add("actif");
+  document.getElementById(b.dataset.onglet).classList.add("actif");
+});
+document.getElementById("ville").onchange = rafraichir;
+
+// ouvrir un onglet direct avec l'url, ex : /#profil
+const depart = document.querySelector(`nav button[data-onglet="${location.hash.slice(1)}"]`);
+if (depart) depart.click();
+
+chargerVilles().then(rafraichir);
+setInterval(async () => { await chargerVilles(); rafraichir(); }, 30000);
+</script>
+</body>
+</html>
